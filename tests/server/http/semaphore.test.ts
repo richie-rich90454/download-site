@@ -24,6 +24,26 @@ describe("Semaphore", function () {
         }).toThrow("Semaphore limit must be a positive integer");
     });
 
+    it("refuses to queue past the cap instead of parking the caller forever", async function () {
+        const semaphore = new Semaphore(1, 1);
+        const holding = semaphore.acquire();
+        const queued = semaphore.acquire();
+        let thrown: unknown;
+        try {
+            await semaphore.acquire();
+        } catch (err) {
+            thrown = err;
+        }
+        expect(thrown instanceof Error).toBe(true);
+        expect((thrown as Error).message).toBe("Download queue is full");
+        expect((thrown as { code?: string }).code).toBe("SEMAPHORE_QUEUE_FULL");
+        // The queue drains normally once the holder releases.
+        semaphore.release();
+        await queued;
+        semaphore.release();
+        await holding;
+    });
+
     it("admits up to the limit without queueing", async function () {
         const semaphore = new Semaphore(2);
         let running = 0;
