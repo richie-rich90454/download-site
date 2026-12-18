@@ -1,112 +1,158 @@
 # download-server
 
-![CI](https://github.com/rjian/download-server/actions/workflows/ci.yml/badge.svg)
+**A self-hosted download and update server for desktop apps.** Point it at your release
+repositories and it becomes one stable URL for installers and auto-updates - with caching,
+platform detection, checksums and updater endpoints your apps already understand.
 
-SaaS-grade download server with GitHub releases, asset caching, and updater endpoints.
+[![CI](https://github.com/richie-rich90454/download-site/actions/workflows/ci.yml/badge.svg)](https://github.com/richie-rich90454/download-site/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/richie-rich90454/download-site)](LICENSE)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D22.12-brightgreen)](https://nodejs.org)
+[![pnpm](https://img.shields.io/badge/pnpm-%3E%3D12-orange)](https://pnpm.io)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)](https://www.typescriptlang.org)
 
-## Setup
+## Why
 
-1. Copy `.env.example` to `.env` and fill in your values:
-    ```sh
-    cp .env.example .env
-    ```
-2. Add a valid `GITHUB_TOKEN` and configure the `APPS` array with your repositories.
-3. Install dependencies:
-    ```sh
-    pnpm install
-    ```
+Releasing a desktop app means shipping installers somewhere and telling every installed copy
+where to find the next one. GitHub releases give you files; they do not give you an updater
+protocol, a cache in front of them, or a single endpoint that understands which platform is
+asking.
+
+This server sits in front of your releases and does:
+
+- **One download URL per app.** `GET /download/myapp` picks the right installer for the
+  caller's platform, or takes an explicit `?platform=` / `?asset=` override.
+- **Updater endpoints, not just files.** Tauri v1/v2, Squirrel.Windows, Sparkle and a
+  generic JSON manifest, all generated from the same release data.
+- **A cache that pays for itself.** Installers are downloaded once, checksummed, and served
+  from disk afterwards - with range requests, ETags and `304 Not Modified`.
+- **Multiple release providers.** GitHub, GitLab, Gitee and Codeberg, mixed freely across apps.
+- **A web UI.** A searchable list of apps and installers, styled like the era that got
+  desktop chrome right.
+
+## Features
+
+- Release mirroring from **GitHub**, **GitLab**, **Gitee** and **Codeberg** (any Gitea/Forgejo).
+- User-agent **platform detection** (Windows, macOS, Linux × x64, arm64, x86) with a
+  documented override.
+- **Asset cache** with SHA-256 checksums, LRU eviction, and a SQLite index.
+- **HTTP range requests**, strong **ETags**, and conditional `304` responses.
+- **Smart proxy** for assets too large to cache, streamed straight through.
+- SQLite **metadata cache** so a warm server does not touch the provider APIs.
+- **GitHub release webhook** that invalidates the cache on publish.
+- **Prometheus metrics**, structured Pino logs, health/readiness/liveness probes.
+- **Admin API** for cache purge, refresh and re-download - key protected.
+- Strict **egress allowlist**: only provider hosts are ever fetched, on every redirect hop.
+- **Docker** image and Compose file running as a non-root user.
+
+## Quick start
+
+```sh
+git clone https://github.com/richie-rich90454/download-site.git
+cd download-site
+pnpm install
+cp .env.example .env
+```
+
+Edit `.env` - at minimum `APPS`, and a `GITHUB_TOKEN` for higher API limits - then:
+
+```sh
+pnpm run build
+pnpm run start
+```
+
+The server listens on `PORT` (default `3000`) and serves the web UI, the download and
+update endpoints, health probes and metrics.
+
+### Configure your apps
+
+`APPS` is a JSON array. A repo is `owner/name` for GitHub, or `host/owner/name` for another
+provider:
+
+```json
+[
+    { "id": "editor", "repo": "my-org/editor", "name": "Editor" },
+    { "id": "tools", "repo": "gitlab.com/my-group/tools", "name": "Tools" },
+    { "id": "notes", "repo": "codeberg.org/me/notes", "name": "Notes" },
+    { "id": "viewer", "repo": "gitee.com/me/viewer", "name": "Viewer" }
+]
+```
+
+Tokens for the other providers are optional (`GITLAB_TOKEN`, `GITEE_TOKEN`,
+`CODEBERG_TOKEN`) and only raise rate limits or unlock private repositories.
+
+## Docker
+
+```sh
+docker build -t download-server .
+docker run -d -p 3000:3000 --env-file .env -v ./cache:/app/cache --name download-server download-server
+```
+
+or `docker compose up -d`. The image runs as the non-root `node` user; make the host cache
+directory writable by UID 1000 (or let Docker create it).
 
 ## Development
 
 ```sh
-pnpm run dev:public   # Vite dev server for the frontend
-pnpm test             # Run the test suite
-pnpm run test -- --coverage  # Run tests with coverage
-pnpm run lint         # Run ESLint
-pnpm run typecheck    # Run TypeScript type checking
-pnpm run format       # Format code with oxfmt
+pnpm run dev:public        # Vite dev server for the web UI
+pnpm test                 # test suite
+pnpm run test -- --coverage  # with coverage (CI requires 100%)
+pnpm run typecheck        # strict TypeScript
+pnpm run lint             # oxlint + project syntax rules
+pnpm run format           # oxfmt
 ```
 
-## Production
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the style rules and the pull request process.
 
-```sh
-pnpm run build        # Build server and public assets
-pnpm run start        # Run the built server
-pnpm run prod         # Build and start in one command
-```
+## Architecture
 
-## Architecture Overview
+Built on [Fastify](https://fastify.dev).
 
-The server is built on [Fastify](https://www.fastify.io/).
-
-- **Web frontend** - A small Vite-built SPA served from `dist/public` via `@fastify/static`.
-- **Release service** - Fetches GitHub releases through the `GitHubProvider` and exposes them through the API.
-- **Metadata cache** - A SQLite-backed cache (`SqliteMetadataCacheService`) stores release metadata to reduce GitHub API calls.
-- **Asset cache** - A disk-backed cache (`DiskAssetCacheService`) downloads, checksums, and stores release installers. A SQLite index tracks file paths, sizes, checksums, and access times.
-- **Download service** - Resolves and serves assets. It uses the `PlatformDetector` to pick the best asset for a user-agent or explicit `platform` hint and supports HTTP range requests.
-- **Updaters** - Dedicated services translate releases into the formats expected by popular auto-updaters:
-    - `TauriUpdaterService` for Tauri v1 and v2
-    - `SquirrelUpdaterService` for Squirrel.Windows
-    - `SparkleUpdaterService` for Sparkle (macOS)
-    - `GenericUpdaterService` for a generic JSON manifest
-- **Security** - Admin endpoints require `ADMIN_API_KEY`. GitHub webhooks are verified with `WEBHOOK_SECRET`. Helmet, CORS, and rate limiting are configured by plugins.
-- **Observability** - Prometheus-compatible metrics at `/metrics`, structured logging via Pino, and health/readiness/liveness probes at `/health/*`.
+| Piece | Responsibility |
+| --- | --- |
+| **Web frontend** | A small Vite-built SPA served from `dist/public` by `@fastify/static`. |
+| **Upstream providers** | `UpstreamRegistry` resolves each app's repo to a provider (GitHub, GitLab, Gitea/Codeberg, Gitee) and normalizes its releases. |
+| **Release service** | `ReleaseService` reads releases through the providers and the metadata cache. |
+| **Metadata cache** | `SqliteMetadataCacheService` stores release metadata, so warm reads are indexed SQL instead of provider API calls. |
+| **Asset cache** | `DiskAssetCacheService` downloads, checksums and stores installers; a SQLite index tracks paths, sizes, checksums and access times. |
+| **Download service** | `DownloadService` resolves and serves assets, using `PlatformDetector` for selection, with range and conditional request support. |
+| **Updaters** | `TauriUpdaterService`, `SquirrelUpdaterService`, `SparkleUpdaterService`, `GenericUpdaterService`. |
+| **Security** | Admin endpoints require `ADMIN_API_KEY`; webhooks are HMAC-verified with `WEBHOOK_SECRET`; the egress client enforces a host allowlist; Helmet, CORS and rate limiting are configured as plugins. |
+| **Observability** | Prometheus metrics at `/metrics`, Pino logging, and `/health` probes. |
 
 ## Configuration
 
-Configuration is driven by environment variables. You can also override values with a JSON file pointed to by `CONFIG_PATH`.
+Environment variables, optionally overridden by a JSON file named in `CONFIG_PATH`.
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `PORT` | Yes | `3000` | HTTP port the server listens on. |
-| `CACHE_DIR` | Yes | `./cache` | Directory for the SQLite metadata index and cached assets. |
-| `APPS` | Yes | - | JSON array of `{ id, repo, name }` objects defining the apps to serve. |
-| `GITHUB_TOKEN` | No | - | GitHub personal access token for higher API rate limits. |
-| `GITHUB_APP_ID` | No | - | GitHub App ID for GitHub App authentication. |
-| `GITHUB_PRIVATE_KEY` | No | - | PEM private key for GitHub App authentication. |
-| `CONFIG_PATH` | No | - | Path to a JSON config file that overrides environment variables. |
-| `LOG_LEVEL` | No | `info` | Pino log level (`trace`, `debug`, `info`, `warn`, `error`, `fatal`). |
+| `PORT` | Yes | `3000` | HTTP port. |
+| `CACHE_DIR` | Yes | `./cache` | SQLite metadata index and cached assets. |
+| `APPS` | Yes | - | JSON array of `{ id, repo, name }`. |
+| `GITHUB_TOKEN` | No | - | GitHub token for higher API limits. |
+| `GITHUB_APP_ID` | No | - | GitHub App ID (alternative to a token). |
+| `GITHUB_PRIVATE_KEY` | No | - | GitHub App private key. |
+| `GITLAB_TOKEN` | No | - | GitLab private token. |
+| `GITEE_TOKEN` | No | - | Gitee access token. |
+| `CODEBERG_TOKEN` | No | - | Codeberg (Gitea) token. |
+| `CONFIG_PATH` | No | - | JSON config file overriding the environment. |
+| `LOG_LEVEL` | No | `info` | Pino level. |
 | `CORS_ORIGIN` | No | - | Allowed CORS origin. |
-| `ADMIN_API_KEY` | Yes* | - | API key for admin endpoints. |
-| `WEBHOOK_SECRET` | No | - | Secret used to verify GitHub release webhooks. |
-| `MAX_CACHEABLE_SIZE` | No | - | Reserved for the upcoming smart-proxy threshold (bytes). Assets larger than this value will be streamed without caching. Currently unused. |
+| `ADMIN_API_KEY` | Yes* | - | Key for `/admin/*`. Min 32 chars. |
+| `WEBHOOK_SECRET` | No | - | GitHub webhook secret. Min 32 chars. |
+| `MAX_CACHEABLE_SIZE` | No | 10 GB | Assets larger than this are proxied instead of cached. |
+| `PUBLIC_BASE_URL` | Prod | `http://localhost:<port>` | Public origin embedded in updater URLs. Required in production. |
 
-\* Required for admin endpoints to function.
+\* Required for the admin endpoints to function.
 
-## Docker Deployment
+## Updater integration
 
-### Build and run with Docker
-
-```sh
-docker build -t download-server .
-
-docker run -d \
-  -p 3000:3000 \
-  --env-file .env \
-  -v ./cache:/app/cache \
-  --name download-server \
-  download-server
-```
-
-### Run with Docker Compose
-
-```sh
-docker compose up -d
-```
-
-The compose file mounts `./cache` on the host to `/app/cache` inside the container. The image runs as the non-root `node` user (UID 1000); ensure the host cache directory is writable by that UID, or let Docker create it on first start. Port `3000` is exposed and a `HEALTHCHECK` is configured against `/health/live`.
-
-## Updater Integration Examples
-
-Upload release installers together with their `.sig` signature files when the updater requires them.
+Upload installers together with their `.sig` files where the updater needs them.
 
 ### Tauri v1
 
 ```
 https://your-server.com/api/update/tauri/myapp?target=x86_64-pc-windows-msvc&current_version=1.0.0
 ```
-
-Response:
 
 ```json
 {
@@ -124,7 +170,7 @@ Response:
 https://your-server.com/api/update/tauri-v2/myapp?current_version=1.0.0
 ```
 
-Response includes a `platforms` map with keys such as `windows-x86_64`, `darwin-aarch64`, and `linux-x86_64`:
+The response carries a `platforms` map keyed `windows-x86_64`, `darwin-aarch64`, `linux-x86_64`, and so on:
 
 ```json
 {
@@ -150,8 +196,6 @@ Response includes a `platforms` map with keys such as `windows-x86_64`, `darwin-
 https://your-server.com/api/update/squirrel/myapp?current_version=1.0.0
 ```
 
-Response:
-
 ```json
 {
     "url": "https://your-server.com/download/myapp?version=v1.1.0&asset=myapp-1.1.0-full.nupkg",
@@ -167,15 +211,14 @@ Response:
 https://your-server.com/api/update/sparkle/myapp?current_version=1.0.0
 ```
 
-Returns an RSS appcast XML feed with `enclosure` entries for Intel and Apple Silicon macOS builds. Configure this URL as the appcast feed in your `.app` bundle or `Info.plist`.
+An RSS appcast with `enclosure` entries for Intel and Apple Silicon. Point your `Info.plist`
+`SUFeedURL` at it.
 
 ### Generic JSON
 
 ```
 https://your-server.com/api/update/generic/myapp?current_version=1.0.0
 ```
-
-Response:
 
 ```json
 {
@@ -199,27 +242,43 @@ Response:
 }
 ```
 
-## API Endpoint Summary
+## API summary
 
 | Method | Path | Description | Auth |
 | --- | --- | --- | --- |
-| GET | `/health` | Overall health status. | None |
-| GET | `/health/ready` | Readiness probe. Returns 503 when not ready. | None |
-| GET | `/health/live` | Liveness probe. | None |
-| GET | `/api/apps` | List configured applications. | None |
-| GET | `/api/releases/:app` | List releases for an app. | None |
-| GET | `/api/update/:app` | Default update payload with release metadata and asset links. | None |
-| GET | `/api/update/tauri/:app` | Tauri v1 updater endpoint. | None |
-| GET | `/api/update/tauri-v2/:app` | Tauri v2 updater endpoint. | None |
-| GET | `/api/update/generic/:app` | Generic JSON updater endpoint. | None |
-| GET | `/api/update/squirrel/:app` | Squirrel.Windows updater endpoint. | None |
-| GET | `/api/update/sparkle/:app` | Sparkle appcast XML endpoint. | None |
-| GET | `/download/:app` | Download the best-matching asset. | None |
-| POST | `/admin/cache/purge` | Purge metadata and/or asset cache. | `ADMIN_API_KEY` |
-| POST | `/admin/cache/refresh` | Refresh metadata cache from GitHub. | `ADMIN_API_KEY` |
-| POST | `/admin/assets/redownload` | Purge and redownload cached assets. | `ADMIN_API_KEY` |
-| POST | `/webhooks/github/release` | Receive GitHub release webhooks. | `WEBHOOK_SECRET` |
-| GET | `/metrics` | Prometheus-compatible metrics. | None |
-| GET | `/` | Web frontend (serves `index.html` for non-API routes). | None |
+| GET | `/` | Web UI. | None |
+| GET | `/health` | Overall status. | None |
+| GET | `/health/ready` | Readiness (503 when not ready). | None |
+| GET | `/health/live` | Liveness. | None |
+| GET | `/api/apps` | Configured applications. | None |
+| GET | `/api/releases/:app` | Releases for an app. | None |
+| GET | `/api/update/:app` | Default update payload. | None |
+| GET | `/api/update/tauri/:app` | Tauri v1. | None |
+| GET | `/api/update/tauri-v2/:app` | Tauri v2. | None |
+| GET | `/api/update/generic/:app` | Generic JSON. | None |
+| GET | `/api/update/squirrel/:app` | Squirrel.Windows. | None |
+| GET | `/api/update/sparkle/:app` | Sparkle appcast. | None |
+| GET | `/download/:app` | Best-matching asset, or `?asset=`/`?platform=`. | None |
+| GET | `/admin/health` | Detailed health: uptime, disk, cache. | `ADMIN_API_KEY` |
+| POST | `/admin/cache/purge` | Purge metadata and/or assets. | `ADMIN_API_KEY` |
+| POST | `/admin/cache/refresh` | Refresh metadata from upstream. | `ADMIN_API_KEY` |
+| POST | `/admin/assets/redownload` | Purge and re-download assets. | `ADMIN_API_KEY` |
+| POST | `/webhooks/github/release` | Release webhook. | `WEBHOOK_SECRET` |
+| GET | `/metrics` | Prometheus metrics. | `ADMIN_API_KEY` |
 
-See `.env.example` for all available environment variables.
+See `.env.example` for every environment variable, and `/docs` (with an admin key) for the
+OpenAPI reference.
+
+## Contributing
+
+Issues, pull requests and provider/updater support are welcome. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) first - the codebase has firm style rules and a 100%
+coverage requirement.
+
+Please report security problems privately, per [SECURITY.md](SECURITY.md).
+
+If this saves you from building your own release plumbing, a star helps other people find it.
+
+## License
+
+[MIT](LICENSE).
