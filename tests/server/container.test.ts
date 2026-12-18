@@ -20,6 +20,9 @@ function createTestConfig(): config.ServerConfig {
             appId: undefined,
             privateKey: undefined
         },
+        gitlabToken: undefined,
+        giteeToken: undefined,
+        codebergToken: undefined,
         rateLimits: {
             max: 100,
             timeWindow: 60000
