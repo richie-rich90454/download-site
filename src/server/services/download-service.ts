@@ -132,6 +132,10 @@ export class DownloadService {
             if (isUpstreamFailure(err)) {
                 throw apiError.Errors.upstreamUnavailable();
             }
+            // The download queue hit its cap: come back later, which is a 429, not a crash.
+            if (err instanceof Error && (err as { code?: unknown }).code === "SEMAPHORE_QUEUE_FULL") {
+                throw apiError.Errors.rateLimited();
+            }
             throw err;
         }
         this.logger.info("Asset resolved", {
