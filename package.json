@@ -1,9 +1,38 @@
 {
     "name": "download-server",
     "version": "1.0.0",
-    "description": "",
+    "description": "Self-hosted download and update server for desktop apps: mirrors GitHub, GitLab, Gitee and Codeberg releases, caches installers, and serves Tauri, Squirrel, Sparkle and generic updater endpoints.",
     "main": "dist/server/main.js",
     "type": "module",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/richie-rich90454/download-site.git"
+    },
+    "bugs": {
+        "url": "https://github.com/richie-rich90454/download-site/issues"
+    },
+    "homepage": "https://github.com/richie-rich90454/download-site#readme",
+    "keywords": [
+        "download-server",
+        "update-server",
+        "auto-update",
+        "updater",
+        "release-mirror",
+        "github-releases",
+        "gitlab",
+        "gitee",
+        "codeberg",
+        "tauri",
+        "squirrel",
+        "sparkle",
+        "electron",
+        "fastify",
+        "typescript",
+        "sqlite",
+        "asset-cache",
+        "self-hosted",
+        "prometheus"
+    ],
     "engines": {
         "node": ">=22.12.0",
         "pnpm": ">=12.0.0"
