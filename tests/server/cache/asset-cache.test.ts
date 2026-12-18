@@ -903,6 +903,50 @@ describe("DiskAssetCacheService", function () {
             expect(fs.readFileSync(second.filePath).toString()).toBe("two");
         });
 
+        it("keeps Windows device names out of the file path", async function () {
+            const data = Buffer.from("device");
+            vi.mocked(undici.request).mockResolvedValueOnce(createResponse(data));
+            cache = new assetCache.DiskAssetCacheService(tempDir, new SilentLogger(), metricsService);
+
+            const result = await cache.getAssetPath(
+                "app1",
+                "v1.0.0",
+                createAsset("CON", data.length, "https://github.com/x")
+            );
+
+            // Opening "CON" talks to the console. The digest suffix makes it a normal file.
+            const basename = path.basename(result.filePath);
+            expect(basename).not.toBe("CON");
+            expect(basename.indexOf("CON~")).toBe(0);
+            expect(fs.readFileSync(result.filePath).toString()).toBe("device");
+        });
+
+        it("treats a trailing dot as a distinct name, as the database does", async function () {
+            const data1 = Buffer.from("one");
+            const data2 = Buffer.from("two");
+            vi.mocked(undici.request)
+                .mockResolvedValueOnce(createResponse(data1))
+                .mockResolvedValueOnce(createResponse(data2));
+            cache = new assetCache.DiskAssetCacheService(tempDir, new SilentLogger(), metricsService);
+
+            const first = await cache.getAssetPath(
+                "app1",
+                "v1.0.0",
+                createAsset("foo.", data1.length, "https://github.com/a")
+            );
+            const second = await cache.getAssetPath(
+                "app1",
+                "v1.0.0",
+                createAsset("foo", data2.length, "https://github.com/b")
+            );
+
+            // Windows ignores the trailing dot, so unguarded these are one file and the second
+            // download would overwrite the first while the database kept two rows.
+            expect(first.filePath).not.toBe(second.filePath);
+            expect(fs.readFileSync(first.filePath).toString()).toBe("one");
+            expect(fs.readFileSync(second.filePath).toString()).toBe("two");
+        });
+
         it("refuses a version tag that sanitises to a reserved segment", async function () {
             const asset = createAsset("app.exe", 3, "https://github.com/x");
             cache = new assetCache.DiskAssetCacheService(tempDir, new SilentLogger(), metricsService);
