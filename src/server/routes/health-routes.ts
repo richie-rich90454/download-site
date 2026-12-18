@@ -1,26 +1,31 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 
-const healthResponseSchema = {
+/*
+ * Probe endpoints, and only that.
+ *
+ * They used to return the full health object - uptime, cache state, free disk bytes and the
+ * threshold they are compared against. A probe needs a status and a status code; the rest is
+ * free reconnaissance for anyone who can reach the port. The detailed view lives at
+ * /admin/health, behind the admin key.
+ */
+const healthSummarySchema = {
     type: "object",
     properties: {
-        status: { type: "string" },
-        ready: { type: "boolean" },
-        live: { type: "boolean" },
-        uptime: { type: "number" },
-        checks: {
-            type: "object",
-            properties: {
-                cacheInitialized: { type: "boolean" },
-                diskSpace: {
-                    type: "object",
-                    properties: {
-                        ok: { type: "boolean" },
-                        freeBytes: { type: "number" },
-                        thresholdBytes: { type: "number" }
-                    }
-                }
-            }
-        }
+        status: { type: "string" }
+    }
+};
+
+const livenessSchema = {
+    type: "object",
+    properties: {
+        live: { type: "boolean" }
+    }
+};
+
+const readinessSchema = {
+    type: "object",
+    properties: {
+        ready: { type: "boolean" }
     }
 };
 
@@ -32,13 +37,13 @@ export async function registerHealthRoutes(app: FastifyInstance): Promise<void> 
                 tags: ["Health"],
                 description: "Overall health status",
                 response: {
-                    200: healthResponseSchema
+                    200: healthSummarySchema
                 }
             }
         },
         function (request: FastifyRequest, reply: FastifyReply) {
             const services = app.services;
-            reply.send(services.health.getHealth());
+            reply.send({ status: services.health.isReady() ? "healthy" : "unhealthy" });
         }
     );
 
@@ -49,16 +54,15 @@ export async function registerHealthRoutes(app: FastifyInstance): Promise<void> 
                 tags: ["Health"],
                 description: "Readiness probe",
                 response: {
-                    200: healthResponseSchema,
-                    503: healthResponseSchema
+                    200: readinessSchema,
+                    503: readinessSchema
                 }
             }
         },
         function (request: FastifyRequest, reply: FastifyReply) {
             const services = app.services;
             const ready = services.health.isReady();
-            const status = services.health.getHealth();
-            reply.status(ready ? 200 : 503).send(status);
+            reply.status(ready ? 200 : 503).send({ ready: ready });
         }
     );
 
@@ -69,14 +73,13 @@ export async function registerHealthRoutes(app: FastifyInstance): Promise<void> 
                 tags: ["Health"],
                 description: "Liveness probe",
                 response: {
-                    200: healthResponseSchema
+                    200: livenessSchema
                 }
             }
         },
         function (request: FastifyRequest, reply: FastifyReply) {
             const services = app.services;
-            const status = services.health.getHealth();
-            reply.status(200).send(status);
+            reply.status(200).send({ live: services.health.isLive() });
         }
     );
 }
