@@ -5,7 +5,7 @@ Thank you for contributing to the download server.
 ## Getting started
 
 1. Fork the repository and clone your fork.
-2. Install Node.js 20 or later.
+2. Install Node.js 24 (the version in `.nvmrc`) and pnpm 12 or later.
 3. Copy `.env.example` to `.env` and fill in at least `GITHUB_TOKEN` and `APPS`.
 4. Run `pnpm install`.
 
@@ -15,7 +15,7 @@ Thank you for contributing to the download server.
 - `pnpm test` runs the full test suite.
 - `pnpm run test -- --coverage` runs tests with coverage (must be 100%).
 - `pnpm run typecheck` runs TypeScript type checking.
-- `pnpm run lint` runs ESLint.
+- `pnpm run lint` runs oxlint and the project's restricted-syntax check.
 - `pnpm run format` runs oxfmt.
 
 ## Code style
@@ -36,6 +36,16 @@ Thank you for contributing to the download server.
 4. Push your branch and open a pull request.
 5. Wait for the GitHub Actions CI checks to pass before requesting review.
 
+## Adding a release provider
+
+A provider implements `UpstreamProvider` in `src/server/upstream/` (list and fetch-by-tag,
+normalized onto the shared release shape), is registered in `src/server/container.ts`, and
+gets its host added to the egress allowlist in `src/server/http/egress.ts` - a provider whose
+host is not allowed would download nothing. Every asset URL a provider produces is checked
+against that allowlist, so never offer a URL that has not passed it.
+
 ## Reporting issues
 
 Open a GitHub issue with a clear description, reproduction steps, and the expected behavior.
+Security problems go through the private process in [SECURITY.md](SECURITY.md), never a
+public issue.
