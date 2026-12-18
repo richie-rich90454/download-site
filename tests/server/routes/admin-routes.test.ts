@@ -15,6 +15,9 @@ function createFakeApp(services: Partial<Services>): { app: FastifyInstance; rou
     const routes: RouteRegistration[] = [];
     const app = {
         services: services as Services,
+        get: function (path: string, options: unknown, handler: unknown): void {
+            routes.push({ method: "get", path: path, options: options, handler: handler });
+        },
         post: function (path: string, options: unknown, handler: unknown): void {
             routes.push({ method: "post", path: path, options: options, handler: handler });
         }
@@ -111,6 +114,30 @@ describe("registerAdminRoutes", function () {
         }
         return route.handler as (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
     }
+
+    it("serves the detailed health view", async function () {
+        const detail = {
+            status: "healthy",
+            ready: true,
+            live: true,
+            uptime: 12,
+            checks: { cacheInitialized: true, diskSpace: { ok: true, freeBytes: 1, thresholdBytes: 1 } }
+        };
+        const services = Object.assign({}, buildServices(), {
+            health: {
+                getHealth: vi.fn().mockReturnValue(detail)
+            }
+        }) as unknown as Services;
+        const context = createFakeApp(services);
+        await adminRoutes.registerAdminRoutes(context.app);
+        const handler = findHandler(context.routes, "/admin/health");
+        const replyResult = createReply();
+
+        await handler(createRequest({}), replyResult.reply as unknown as FastifyReply);
+
+        // Uptime and disk numbers are exactly what the public probes no longer expose.
+        expect(replyResult.payload.value).toEqual(detail);
+    });
 
     it("purges cache without body", async function () {
         const services = buildServices();
