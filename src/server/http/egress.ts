@@ -22,8 +22,19 @@ const AGENT = new undici.Agent({ connections: 8, pipelining: 1 });
  * exact host or as a dot-anchored suffix, so `evilgithubusercontent.com` cannot pass as
  * `githubusercontent.com`.
  */
-const ALLOWED_HOSTS = ["github.com", "api.github.com", "codeload.github.com"];
-const ALLOWED_SUFFIXES = [".githubusercontent.com", ".githubassets.com", ".blob.core.windows.net"];
+// One exact host per supported release provider, plus GitHub's download hosts below. Any
+// provider added to the registry must be added here too, or its downloads are refused.
+const ALLOWED_HOSTS = [
+    "github.com",
+    "api.github.com",
+    "codeload.github.com",
+    "gitlab.com",
+    "codeberg.org",
+    "gitee.com"
+];
+// GitHub-owned only. Azure blob storage was in here once; it is not a GitHub domain, so it
+// would have allowed any Azure account the day a user-supplied URL reached this function.
+const ALLOWED_SUFFIXES = [".githubusercontent.com", ".githubassets.com"];
 
 function hostIsAllowed(hostname: string): boolean {
     const host = hostname.toLowerCase();
