@@ -52,6 +52,13 @@ describe("egress.isAllowedAssetUrl", function () {
         expect(egress.isAllowedAssetUrl("https://github.com.evil.test/x")).toBe(false);
     });
 
+    it("rejects Azure storage, which is not a GitHub domain", function () {
+        // It was on the allowlist once. Release assets come from githubusercontent hosts, so
+        // any Azure account being reachable was pure surplus attack surface.
+        expect(egress.isAllowedAssetUrl("https://anything.blob.core.windows.net/x")).toBe(false);
+        expect(egress.isAllowedAssetUrl("https://169.254.169.254.blob.core.windows.net/x")).toBe(false);
+    });
+
     it("rejects loopback, link-local metadata and private ranges", function () {
         expect(egress.isAllowedAssetUrl("https://127.0.0.1/x")).toBe(false);
         expect(egress.isAllowedAssetUrl("https://169.254.169.254/latest/meta-data/")).toBe(false);
