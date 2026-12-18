@@ -57,6 +57,45 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
     const adminKey = services.config.adminApiKey;
     const auth = apiKeyAuth.buildApiKeyAuth({ apiKey: adminKey, logger: services.logger });
 
+    app.get(
+        "/admin/health",
+        {
+            preHandler: auth,
+            schema: {
+                tags: ["Admin"],
+                description: "Detailed health status: uptime, cache state, disk space",
+                response: {
+                    200: {
+                        type: "object",
+                        properties: {
+                            status: { type: "string" },
+                            ready: { type: "boolean" },
+                            live: { type: "boolean" },
+                            uptime: { type: "number" },
+                            checks: {
+                                type: "object",
+                                properties: {
+                                    cacheInitialized: { type: "boolean" },
+                                    diskSpace: {
+                                        type: "object",
+                                        properties: {
+                                            ok: { type: "boolean" },
+                                            freeBytes: { type: "number" },
+                                            thresholdBytes: { type: "number" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        function (request: FastifyRequest, reply: FastifyReply) {
+            reply.send(services.health.getHealth());
+        }
+    );
+
     app.post(
         "/admin/cache/purge",
         {
