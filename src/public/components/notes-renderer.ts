@@ -82,6 +82,18 @@ const ALLOWED_TAGS = [
 const ALLOWED_ATTRS = ["href", "title", "target", "class"];
 
 /**
+ * A link that opens a new tab must not hand it `window.opener`.
+ *
+ * DOMPurify's default attribute policy already drops `rel`, so it is set after sanitising
+ * rather than allowed through: allowing it would let the note author choose the value.
+ */
+DOMPurifyNs.default.addHook("afterSanitizeAttributes", function (node) {
+    if (node.tagName === "A" && node.getAttribute("target") !== null) {
+        node.setAttribute("rel", "noopener noreferrer");
+    }
+});
+
+/**
  * Renders untrusted release-note markdown to sanitised HTML.
  *
  * The notes come from a GitHub repository this server mirrors, so they are author-controlled rather
@@ -94,9 +106,12 @@ export function renderReleaseNotes(source: string): string {
     // is configured, and this function is synchronous by contract because the dialog renders into
     // the DOM directly.
     const html = marked.parse(source, { async: false });
+    // An allowlist, not ADD_*: adding to DOMPurify's defaults kept everything else they
+    // permit - <img src> is a tracking pixel that leaks the reader's address, and unmentioned
+    // tags would come back the moment the defaults grew.
     return DOMPurifyNs.default(window).sanitize(html, {
-        ADD_TAGS: ALLOWED_TAGS,
-        ADD_ATTR: ALLOWED_ATTRS
+        ALLOWED_TAGS: ALLOWED_TAGS,
+        ALLOWED_ATTR: ALLOWED_ATTRS
     });
 }
 
