@@ -489,8 +489,10 @@ vitest.describe("buildApp", function () {
         const app = await appFactory.buildApp(services);
 
         const response = await app.inject({ method: "GET", url: "/health/ready" });
-
         vitest.expect(response.statusCode).toBe(200);
+
+        const summary = await app.inject({ method: "GET", url: "/health" });
+        vitest.expect(JSON.parse(summary.payload).status).toBe("healthy");
     });
 
     vitest.it("lists configured apps", async function () {
