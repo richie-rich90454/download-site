@@ -23,6 +23,7 @@ import * as assetCache from "../../src/server/cache/asset-cache.js";
 import * as types from "../../src/shared/types.js";
 import * as githubTypes from "../../src/server/github/github-types.js";
 import { SilentLogger } from "./test-helpers.js";
+import * as upstreamProvider from "../../src/server/upstream/upstream-provider.js";
 
 const TEST_ADMIN_KEY = "test-admin-key-0123456789abcdefghijklmnop";
 const TEST_WEBHOOK_SECRET = "test-webhook-secret-0123456789abcdefghijklmno";
@@ -34,6 +35,9 @@ function createTestConfig(): config.ServerConfig {
         logLevel: "silent",
         corsOrigin: "*",
         github: { token: undefined, appId: undefined, privateKey: undefined },
+        gitlabToken: undefined,
+        giteeToken: undefined,
+        codebergToken: undefined,
         rateLimits: { max: 1000, timeWindow: 60000 },
         adminApiKey: undefined,
         webhookSecret: undefined,
@@ -403,6 +407,7 @@ function buildTestServices(): Services {
         metrics: new metrics.MetricsService(),
         health: healthSvc,
         githubProvider: {} as githubTypes.GitHubProvider,
+        upstream: new upstreamProvider.UpstreamRegistry([]),
         metadataCache: metadataCacheSvc,
         assetCache: assetCacheSvc,
         platformDetector: new platform.DefaultPlatformDetector(),
@@ -436,6 +441,39 @@ vitest.describe("buildApp", function () {
         vitest.expect(response.statusCode).toBe(200);
         const body = JSON.parse(response.payload);
         vitest.expect(body.status).toBe("unhealthy");
+    });
+
+    vitest.it("keeps the public health payload free of operational detail", async function () {
+        const app = await appFactory.buildApp(services);
+
+        const summary = JSON.parse((await app.inject({ method: "GET", url: "/health" })).payload);
+        const ready = JSON.parse((await app.inject({ method: "GET", url: "/health/ready" })).payload);
+        const live = JSON.parse((await app.inject({ method: "GET", url: "/health/live" })).payload);
+
+        // Disk numbers, uptime and cache state are free reconnaissance, so the probes carry
+        // a status and nothing else.
+        vitest.expect(Object.keys(summary)).toEqual(["status"]);
+        vitest.expect(Object.keys(ready)).toEqual(["ready"]);
+        vitest.expect(Object.keys(live)).toEqual(["live"]);
+    });
+
+    vitest.it("serves the detailed health view only behind the admin key", async function () {
+        services.config.adminApiKey = TEST_ADMIN_KEY;
+        const app = await appFactory.buildApp(services);
+
+        const anonymous = await app.inject({ method: "GET", url: "/admin/health" });
+        vitest.expect(anonymous.statusCode).toBe(401);
+
+        const authorised = await app.inject({
+            method: "GET",
+            url: "/admin/health",
+            headers: { "x-admin-api-key": TEST_ADMIN_KEY }
+        });
+        vitest.expect(authorised.statusCode).toBe(200);
+        const body = JSON.parse(authorised.payload);
+        vitest.expect(body.checks.diskSpace.thresholdBytes).toBeGreaterThan(0);
+        vitest.expect(typeof body.uptime).toBe("number");
+        services.config.adminApiKey = undefined;
     });
 
     vitest.it("returns 503 when not ready", async function () {
