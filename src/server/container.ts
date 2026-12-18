@@ -5,6 +5,11 @@ import * as metrics from "./telemetry/metrics.js";
 import * as health from "./health/health-service.js";
 import * as githubProvider from "./github/github-provider.js";
 import * as githubTypes from "./github/github-types.js";
+import * as upstreamProvider from "./upstream/upstream-provider.js";
+import * as githubUpstream from "./upstream/github-upstream.js";
+import * as gitlabProvider from "./upstream/gitlab-provider.js";
+import * as giteaProvider from "./upstream/gitea-provider.js";
+import * as giteeProvider from "./upstream/gitee-provider.js";
 import * as metadataCache from "./cache/metadata-cache.js";
 import * as assetCache from "./cache/asset-cache.js";
 import * as platform from "./platform/platform-detector.js";
@@ -21,6 +26,7 @@ export interface Services {
     metrics: metrics.MetricsService;
     health: health.HealthService;
     githubProvider: githubTypes.GitHubProvider;
+    upstream: upstreamProvider.UpstreamRegistry;
     metadataCache: metadataCache.MetadataCacheService;
     assetCache: assetCache.AssetCacheService;
     platformDetector: platform.PlatformDetector;
@@ -47,6 +53,19 @@ export function registerServices(cfg: config.ServerConfig): Services {
         metricsService
     );
 
+    // One provider per host an app may be configured against. A repo with no host is GitHub,
+    // which is what every existing configuration means.
+    const upstream = new upstreamProvider.UpstreamRegistry([
+        new githubUpstream.GitHubUpstream(provider),
+        new gitlabProvider.GitLabProvider(cfg.gitlabToken),
+        new giteaProvider.GiteaProvider(cfg.codebergToken),
+        new giteeProvider.GiteeProvider(cfg.giteeToken)
+    ]);
+    // Fail at startup rather than on the first request when an app names a host nobody serves.
+    for (let i = 0; i < cfg.apps.length; i = i + 1) {
+        upstream.resolve(cfg.apps[i].repo);
+    }
+
     const cache = new metadataCache.SqliteMetadataCacheService(cfg.cacheDir, logger);
 
     const maxCacheableSize =
@@ -70,7 +89,7 @@ export function registerServices(cfg: config.ServerConfig): Services {
 
     const releaseSvc = new releaseService.ReleaseService(
         cfg,
-        provider,
+        upstream,
         cache,
         assetCacheService,
         detector,
@@ -105,6 +124,7 @@ export function registerServices(cfg: config.ServerConfig): Services {
         metrics: metricsService,
         health: healthService,
         githubProvider: provider,
+        upstream: upstream,
         metadataCache: cache,
         assetCache: assetCacheService,
         platformDetector: detector,
