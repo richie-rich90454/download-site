@@ -1,6 +1,6 @@
 import * as config from "../config/config.js";
 import * as types from "../../shared/types.js";
-import * as githubTypes from "../github/github-types.js";
+import * as upstreamRegistry from "../upstream/upstream-provider.js";
 import * as metadataCache from "../cache/metadata-cache.js";
 import * as assetCache from "../cache/asset-cache.js";
 import * as platform from "../platform/platform-detector.js";
@@ -21,7 +21,7 @@ export interface ReleasePage {
 
 export class ReleaseService {
     private readonly cfg: config.ServerConfig;
-    private readonly provider: githubTypes.GitHubProvider;
+    private readonly upstream: upstreamRegistry.UpstreamRegistry;
     private readonly cache: metadataCache.MetadataCacheService;
     private readonly assetCache: assetCache.AssetCacheService;
     private readonly detector: platform.PlatformDetector;
@@ -31,7 +31,7 @@ export class ReleaseService {
 
     constructor(
         cfg: config.ServerConfig,
-        provider: githubTypes.GitHubProvider,
+        upstreamProviders: upstreamRegistry.UpstreamRegistry,
         cache: metadataCache.MetadataCacheService,
         assetCacheService: assetCache.AssetCacheService,
         detector: platform.PlatformDetector,
@@ -39,7 +39,7 @@ export class ReleaseService {
         loggerInstance: logger.Logger
     ) {
         this.cfg = cfg;
-        this.provider = provider;
+        this.upstream = upstreamProviders;
         this.cache = cache;
         this.assetCache = assetCacheService;
         this.detector = detector;
@@ -60,14 +60,19 @@ export class ReleaseService {
             return cached.releases;
         }
         const etag = cached !== undefined ? cached.etag : undefined;
-        const result = await this.provider.listReleases(app.repo, { page: page, perPage: perPage, etag: etag });
+        const resolved = this.upstream.resolve(app.repo);
+        const result = await resolved.provider.listReleases(resolved.repoPath, {
+            page: page,
+            perPage: perPage,
+            etag: etag
+        });
         if (result.fromCache && cached !== undefined) {
             this.cache.setReleases(appId, cached.releases, etag, this.defaultTtlSeconds);
             return cached.releases;
         }
         const releases = this.transformReleases(appId, result.data);
         this.cache.setReleases(appId, releases, result.etag, this.defaultTtlSeconds);
-        this.logger.info("Pulled releases from GitHub", { app: appId, count: releases.length });
+        this.logger.info("Pulled releases from upstream", { app: appId, count: releases.length });
         if (!includePrerelease) {
             return this.filterPrereleases(releases);
         }
@@ -114,7 +119,8 @@ export class ReleaseService {
      */
     async refreshApp(appId: string): Promise<void> {
         const app = this.findApp(appId);
-        const result = await this.provider.listReleases(app.repo, { page: 1, perPage: 100 });
+        const resolved = this.upstream.resolve(app.repo);
+        const result = await resolved.provider.listReleases(resolved.repoPath, { page: 1, perPage: 100 });
         const releases = this.transformReleases(appId, result.data);
         this.cache.setReleases(appId, releases, result.etag, this.defaultTtlSeconds);
         this.logger.info("Refreshed releases on demand", { app: appId, count: releases.length });
@@ -164,7 +170,7 @@ export class ReleaseService {
         // an empty page therefore means this app has nothing cached at all.
         const probe = this.cache.getReleasePage(appId, 1, 0, true);
         if (probe.length > 0 && !this.isKnownTag(appId, tag)) {
-            this.logger.info("Refused an unknown tag without calling GitHub", { app: appId, tag: tag });
+            this.logger.info("Refused an unknown tag without calling upstream", { app: appId, tag: tag });
             return undefined;
         }
         return this.fetchReleaseByTag(appId, app.repo, tag, cached);
@@ -201,10 +207,11 @@ export class ReleaseService {
         this.cache.invalidateApp(appId);
         const page = filters !== undefined && filters.page !== undefined ? filters.page : 1;
         const perPage = filters !== undefined && filters.perPage !== undefined ? filters.perPage : 100;
-        const result = await this.provider.listReleases(app.repo, { page: page, perPage: perPage });
+        const resolved = this.upstream.resolve(app.repo);
+        const result = await resolved.provider.listReleases(resolved.repoPath, { page: page, perPage: perPage });
         const releases = this.transformReleases(appId, result.data);
         this.cache.setReleases(appId, releases, result.etag, this.defaultTtlSeconds);
-        this.logger.info("Pulled releases from GitHub refresh", { app: appId, count: releases.length });
+        this.logger.info("Pulled releases from upstream refresh", { app: appId, count: releases.length });
         return releases;
     }
 
@@ -222,7 +229,8 @@ export class ReleaseService {
     ): Promise<types.Release | undefined> {
         const etag = cached !== undefined ? cached.etag : undefined;
         try {
-            const result = await this.provider.getReleaseByTag(repo, tag);
+            const resolved = this.upstream.resolve(repo);
+            const result = await resolved.provider.getReleaseByTag(resolved.repoPath, tag);
             if (result.data === undefined) {
                 return undefined;
             }
@@ -232,12 +240,12 @@ export class ReleaseService {
             }
             const release = this.transformRelease(appId, result.data);
             this.cache.setRelease(appId, tag, release, result.etag, this.defaultTtlSeconds);
-            this.logger.info("Pulled release from GitHub", { app: appId, tag: tag });
+            this.logger.info("Pulled release from upstream", { app: appId, tag: tag });
             return release;
         } catch (err) {
             if (cached !== undefined) {
                 const message = err instanceof Error ? err.message : String(err);
-                this.logger.warn("GitHub refresh failed, returning stale release", {
+                this.logger.warn("Upstream refresh failed, returning stale release", {
                     app: appId,
                     tag: tag,
                     error: message
@@ -261,10 +269,11 @@ export class ReleaseService {
         for (let i = 0; i < this.cfg.apps.length; i = i + 1) {
             const app = this.cfg.apps[i];
             try {
-                const result = await this.provider.listReleases(app.repo, { page: 1, perPage: 100 });
+                const resolved = this.upstream.resolve(app.repo);
+                const result = await resolved.provider.listReleases(resolved.repoPath, { page: 1, perPage: 100 });
                 const releases = this.transformReleases(app.id, result.data);
                 this.cache.setReleases(app.id, releases, result.etag, this.defaultTtlSeconds);
-                this.logger.info("Pulled releases from GitHub during warm", { app: app.id, count: releases.length });
+                this.logger.info("Pulled releases from upstream during warm", { app: app.id, count: releases.length });
             } catch (err) {
                 const message = err instanceof Error ? err.message : String(err);
                 this.logger.error("Failed to warm cache for app", { app: app.id, error: message });
