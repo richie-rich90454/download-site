@@ -939,6 +939,7 @@ vitest.describe("buildApp", function () {
             url: "/webhooks/github/release",
             headers: {
                 "x-hub-signature-256": signature,
+                "x-github-delivery": "delivery-signed",
                 "content-type": "application/json"
             },
             payload: payload
@@ -967,6 +968,7 @@ vitest.describe("buildApp", function () {
             url: "/webhooks/github/release",
             headers: {
                 "x-hub-signature-256": signature,
+                "x-github-delivery": "delivery-signed",
                 "content-type": "application/json"
             },
             payload: payload
@@ -1017,6 +1019,7 @@ vitest.describe("buildApp", function () {
             url: "/webhooks/github/release",
             headers: {
                 "x-hub-signature-256": signature,
+                "x-github-delivery": "delivery-signed",
                 "content-type": "application/json"
             },
             payload: payload
@@ -1045,6 +1048,7 @@ vitest.describe("buildApp", function () {
             url: "/webhooks/github/release",
             headers: {
                 "x-hub-signature-256": signature,
+                "x-github-delivery": "delivery-signed",
                 "content-type": "application/json"
             },
             payload: payload
@@ -1078,6 +1082,7 @@ vitest.describe("buildApp", function () {
             url: "/webhooks/github/release",
             headers: {
                 "x-hub-signature-256": signature,
+                "x-github-delivery": "delivery-signed",
                 "content-type": "application/json"
             },
             payload: payload
@@ -1102,6 +1107,7 @@ vitest.describe("buildApp", function () {
             url: "/webhooks/github/release",
             headers: {
                 "x-hub-signature-256": signature,
+                "x-github-delivery": "delivery-signed",
                 "content-type": "application/json"
             },
             payload: payload
