@@ -23,6 +23,10 @@ export interface ServerConfig {
         appId: string | undefined;
         privateKey: string | undefined;
     };
+    /** Tokens for the other release providers. Optional: public repositories need none. */
+    gitlabToken: string | undefined;
+    giteeToken: string | undefined;
+    codebergToken: string | undefined;
     rateLimits: {
         max: number;
         timeWindow: number;
@@ -44,6 +48,9 @@ const envSchema = z.object({
     GITHUB_TOKEN: z.string().optional(),
     GITHUB_APP_ID: z.string().optional(),
     GITHUB_PRIVATE_KEY: z.string().optional(),
+    GITLAB_TOKEN: z.string().optional(),
+    GITEE_TOKEN: z.string().optional(),
+    CODEBERG_TOKEN: z.string().optional(),
     CONFIG_PATH: z.string().optional(),
     LOG_LEVEL: z.string().optional(),
     CORS_ORIGIN: z.string().optional(),
@@ -231,6 +238,9 @@ function buildConfig(env: RawEnv): ServerConfig {
             appId: env.GITHUB_APP_ID,
             privateKey: env.GITHUB_PRIVATE_KEY
         },
+        gitlabToken: env.GITLAB_TOKEN,
+        giteeToken: env.GITEE_TOKEN,
+        codebergToken: env.CODEBERG_TOKEN,
         rateLimits: {
             max: 100,
             timeWindow: 60000
