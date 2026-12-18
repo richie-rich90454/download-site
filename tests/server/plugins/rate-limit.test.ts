@@ -14,6 +14,9 @@ function testConfig(max: number, timeWindow: number, burst?: number): config.Ser
         logLevel: "silent",
         corsOrigin: "*",
         github: { token: undefined, appId: undefined, privateKey: undefined },
+        gitlabToken: undefined,
+        giteeToken: undefined,
+        codebergToken: undefined,
         rateLimits:
             burst !== undefined
                 ? { max: max, timeWindow: timeWindow, burst: burst }
