@@ -6,14 +6,29 @@ import * as webhookVerifier from "../../../src/server/security/webhook-verifier.
 
 import { SilentLogger } from "../test-helpers.js";
 
+let deliveryCounter = 0;
+
+/**
+ * A request the way GitHub sends one.
+ *
+ * The delivery id is part of that: with replay protection on, a request without one is
+ * refused, so every success case must carry it. A unique id per call keeps two requests in
+ * one test from looking like a replay unless the test says so. Pass null to omit it.
+ */
 function createRequest(
     body: unknown,
-    signature?: string | string[]
+    signature?: string | string[],
+    delivery?: string | null
 ): { body: unknown; headers: Record<string, unknown>; url: string } {
     const headers: Record<string, unknown> = {};
 
     if (signature !== undefined) {
         headers["x-hub-signature-256"] = signature;
+    }
+
+    if (delivery !== null) {
+        deliveryCounter = deliveryCounter + 1;
+        headers["x-github-delivery"] = delivery !== undefined ? delivery : "delivery-" + String(deliveryCounter);
     }
 
     return {
@@ -85,6 +100,23 @@ describe("buildWebhookVerifier", function () {
 
         expect(statusCode.value).toBe(401);
 
+        expect(done).not.toHaveBeenCalled();
+    });
+
+    it("refuses a validly signed delivery that carries no delivery id", function () {
+        const secret = "webhook-secret";
+        const payload = '{"action":"published"}';
+        const signature = "sha256=" + crypto.createHmac("sha256", secret).update(payload).digest("hex");
+        const verify = webhookVerifier.buildWebhookVerifier({ secret: secret, logger: new SilentLogger() });
+        // Without an id there is nothing to remember, so a captured delivery could be replayed
+        // forever just by dropping the header.
+        const request = createRequest(payload, signature, null);
+        const replyResult = createReply();
+        const done = vi.fn();
+
+        verify(request as never, replyResult.reply as never, done);
+
+        expect(replyResult.statusCode.value).toBe(401);
         expect(done).not.toHaveBeenCalled();
     });
 
