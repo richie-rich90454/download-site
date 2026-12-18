@@ -173,6 +173,30 @@ describe("GitHubProvider", function () {
         expect(result.data.tag_name).toBe("v1.0.0");
     });
 
+    it("encodes the tag so it cannot walk the upstream path", async function () {
+        const body = {
+            tag_name: "v1.0.0",
+            name: "Release 1.0.0",
+            body: "Notes",
+            published_at: "2024-01-01T00:00:00Z",
+            prerelease: false,
+            assets: []
+        };
+        vi.mocked(undici.request).mockResolvedValueOnce(createResponse(200, body));
+
+        const provider = createProvider(undefined);
+        await provider.getReleaseByTag("owner/repo", "../../repos/victim/private/releases/tags/v1");
+
+        // The token goes with this request: an unencoded tag would read another repo's releases
+        // and the metadata cache would then publish them.
+        const calledUrl = String(vi.mocked(undici.request).mock.calls[0][0]);
+        // encodeURIComponent leaves dots alone but encodes the slashes, so no path segment
+        // can ever equal ".." - the URL parser's dot-segment removal never fires.
+        expect(calledUrl).toContain("%2F");
+        expect(calledUrl).not.toContain("/repos/victim/");
+        expect(calledUrl).not.toContain("/tags/../");
+    });
+
     it("paginates through all releases", async function () {
         const page1 = [
             {
