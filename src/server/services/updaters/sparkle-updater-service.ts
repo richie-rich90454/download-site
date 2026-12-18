@@ -75,7 +75,9 @@ export class SparkleUpdaterService {
                 '" length="' +
                 asset.size +
                 '" type="' +
-                asset.contentType +
+                // Upstream metadata, not a constant: a quote in it would close the attribute
+                // and let a mirrored repo inject elements into the appcast a client trusts.
+                this.escapeXml(asset.contentType) +
                 '"' +
                 sigAttr +
                 " />\n";
