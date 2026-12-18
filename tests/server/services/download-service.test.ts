@@ -12,6 +12,7 @@ import * as downloadService from "../../../src/server/services/download-service.
 import * as releaseService from "../../../src/server/services/release-service.js";
 import * as assetCache from "../../../src/server/cache/asset-cache.js";
 import * as platform from "../../../src/server/platform/platform-detector.js";
+import * as apiError from "../../../src/server/http/api-error.js";
 import { SilentLogger, RecordingLogger } from "../test-helpers.js";
 
 vi.mock("undici", function () {
@@ -1369,6 +1370,84 @@ describe("DownloadService", function () {
 
         expect(result.statusCode).toBe(200);
         expect(result.writableEnded).toBe(true);
+    });
+
+    it("reports an upstream network failure as unavailable, not internal", async function () {
+        releaseSvc.addRelease(createRelease("v1.0.0"));
+        const failingCache = {
+            getAssetPath: function () {
+                const err = new Error("Connect Timeout Error") as Error & { code?: string };
+                err.code = "UND_ERR_CONNECT_TIMEOUT";
+                return Promise.reject(err);
+            },
+            getChecksum: function () {
+                return undefined;
+            },
+            getStats: function () {
+                return { totalSize: 0, totalCount: 0 };
+            },
+            purge: function () {
+                // no-op
+            },
+            close: function () {
+                // no-op
+            }
+        };
+        const failingService = new downloadService.DownloadService(
+            releaseSvc as unknown as releaseService.ReleaseService,
+            failingCache as unknown as assetCache.AssetCacheService,
+            new platform.DefaultPlatformDetector(),
+            new metrics.MetricsService(),
+            new SilentLogger(),
+            "http://localhost:3000"
+        );
+
+        const thrown = await failingService.resolveAsset("app1", { platformHint: "windows" }).catch(function (err) {
+            return err;
+        });
+
+        // GitHub unreachable is not our fault, and saying so is what lets a caller retry.
+        expect(thrown instanceof apiError.ApiError).toBe(true);
+        expect((thrown as apiError.ApiError).code).toBe("UPSTREAM_UNAVAILABLE");
+        expect((thrown as apiError.ApiError).status).toBe(502);
+    });
+
+    it("keeps a local cache failure reported as internal", async function () {
+        releaseSvc.addRelease(createRelease("v1.0.0"));
+        const diskError = new Error("EACCES: permission denied") as Error & { code?: string };
+        diskError.code = "EACCES";
+        const failingCache = {
+            getAssetPath: function () {
+                return Promise.reject(diskError);
+            },
+            getChecksum: function () {
+                return undefined;
+            },
+            getStats: function () {
+                return { totalSize: 0, totalCount: 0 };
+            },
+            purge: function () {
+                // no-op
+            },
+            close: function () {
+                // no-op
+            }
+        };
+        const failingService = new downloadService.DownloadService(
+            releaseSvc as unknown as releaseService.ReleaseService,
+            failingCache as unknown as assetCache.AssetCacheService,
+            new platform.DefaultPlatformDetector(),
+            new metrics.MetricsService(),
+            new SilentLogger(),
+            "http://localhost:3000"
+        );
+
+        const thrown = await failingService.resolveAsset("app1", { platformHint: "windows" }).catch(function (err) {
+            return err;
+        });
+
+        // A disk problem is ours: it must keep surfacing as-is, not be dressed up as 502.
+        expect(thrown).toBe(diskError);
     });
 
     it("destroys the file stream when the client disconnects mid-download", async function () {
