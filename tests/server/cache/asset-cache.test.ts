@@ -947,6 +947,22 @@ describe("DiskAssetCacheService", function () {
             expect(fs.readFileSync(second.filePath).toString()).toBe("two");
         });
 
+        it("falls back to a usable base when only dots are left", async function () {
+            const data = Buffer.from("dots");
+            vi.mocked(undici.request).mockResolvedValueOnce(createResponse(data));
+            cache = new assetCache.DiskAssetCacheService(tempDir, new SilentLogger(), metricsService);
+
+            // "..." is not "." or "..", but stripping the trailing dots leaves nothing at all.
+            const result = await cache.getAssetPath(
+                "app1",
+                "v1.0.0",
+                createAsset("...", data.length, "https://github.com/x")
+            );
+
+            expect(path.basename(result.filePath).indexOf("asset~")).toBe(0);
+            expect(fs.readFileSync(result.filePath).toString()).toBe("dots");
+        });
+
         it("refuses a version tag that sanitises to a reserved segment", async function () {
             const asset = createAsset("app.exe", 3, "https://github.com/x");
             cache = new assetCache.DiskAssetCacheService(tempDir, new SilentLogger(), metricsService);
