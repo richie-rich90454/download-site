@@ -70,7 +70,12 @@ export class GitHubProvider implements githubTypes.GitHubProvider {
     }
 
     async getReleaseByTag(repo: string, tag: string): Promise<githubTypes.FetchResult<types.GitHubRelease>> {
-        const url = this.baseUrl + "/repos/" + repo + "/releases/tags/" + tag;
+        // The tag comes from the request and lands in a URL path. Left raw, a tag like
+        // "../repos/victim/private/releases/tags/v1" is normalised by the URL parser and the
+        // request - carrying this server's token - reads somebody else's releases, which the
+        // metadata cache then serves publicly. Tags may legitimately contain a slash, so this
+        // encodes a segment rather than rejecting one.
+        const url = this.baseUrl + "/repos/" + repo + "/releases/tags/" + encodeURIComponent(tag);
         return this.fetchWithRetry<types.GitHubRelease>(url, schemas.GitHubReleaseSchema, undefined);
     }
 
@@ -361,7 +366,12 @@ export class GitHubProvider implements githubTypes.GitHubProvider {
         try {
             return JSON.parse(text);
         } catch (err) {
-            this.logger.error("Failed to parse GitHub JSON response", { body: text });
+            // A prefix, not the whole body: this is upstream content, it can be large, and on
+            // an authenticated request it can hold data that has no business in a log file.
+            this.logger.error("Failed to parse GitHub JSON response", {
+                body: text.substring(0, 500),
+                bodyLength: text.length
+            });
             throw err;
         }
     }
