@@ -143,6 +143,9 @@ describe("GitLabProvider", function () {
         const provider = new GitLabProvider(undefined);
         await expect(provider.listReleases("group/repo")).rejects.toThrow("was not an array");
 
+        vi.mocked(undici.request).mockResolvedValueOnce(createResponse(200, undefined, undefined, "not-json"));
+        await expect(provider.listReleases("group/repo")).rejects.toThrow("invalid JSON");
+
         vi.mocked(undici.request).mockResolvedValueOnce(createResponse(500, { message: "boom" }));
         await expect(provider.listReleases("group/repo")).rejects.toThrow("status 500");
     });
@@ -277,7 +280,13 @@ describe("GiteeProvider", function () {
                     assets: [
                         {
                             name: "app.exe",
+                            size: 2048,
+                            type: "application/octet-stream",
                             browser_download_url: "https://gitee.com/owner/repo/releases/download/v9/app.exe"
+                        },
+                        {
+                            name: "plain.exe",
+                            browser_download_url: "https://gitee.com/owner/repo/releases/download/v9/plain.exe"
                         },
                         { name: "", browser_download_url: "https://gitee.com/x/y" },
                         { browser_download_url: "https://gitee.com/x/y" },
@@ -298,9 +307,12 @@ describe("GiteeProvider", function () {
         // released_at is preferred when present, created_at otherwise.
         expect(release.published_at).toBe("2024-09-09T00:00:00Z");
         expect(release.prerelease).toBe(true);
-        expect(release.assets.length).toBe(1);
-        expect(release.assets[0].size).toBe(0);
-        expect(release.assets[0].content_type).toBe("");
+        expect(release.assets.length).toBe(2);
+        // Present values pass through; an asset without them gets the defaults.
+        expect(release.assets[0].size).toBe(2048);
+        expect(release.assets[0].content_type).toBe("application/octet-stream");
+        expect(release.assets[1].size).toBe(0);
+        expect(release.assets[1].content_type).toBe("");
     });
 
     it("puts the token in the query string exactly once", async function () {
@@ -331,6 +343,16 @@ describe("GiteeProvider", function () {
         expect(result.data[0].published_at).toBe("2024-02-02T00:00:00Z");
         expect(result.data[1].published_at).toBe("");
         expect(result.data[1].assets).toEqual([]);
+    });
+
+    it("falls back to created_at when released_at is absent", async function () {
+        vi.mocked(undici.request).mockResolvedValueOnce(
+            createResponse(200, [{ tag_name: "v1", created_at: "2024-04-04T00:00:00Z" }])
+        );
+        const provider = new GiteeProvider(undefined);
+        const result = await provider.listReleases("owner/repo");
+        // Older Gitee releases only carry created_at.
+        expect(result.data[0].published_at).toBe("2024-04-04T00:00:00Z");
     });
 
     it("reuses an etag, rejects a non-array and a failing status", async function () {
