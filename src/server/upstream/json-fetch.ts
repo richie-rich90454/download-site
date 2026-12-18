@@ -44,9 +44,6 @@ export async function fetchJson(url: string, headers: Record<string, string>, et
 
 /** Shared status handling for a single release: 404 is "no such release", everything else is an error. */
 export function requireReleaseResponse(response: JsonResponse): unknown {
-    if (response.statusCode === 304) {
-        return undefined;
-    }
     if (response.statusCode === 404) {
         return undefined;
     }
