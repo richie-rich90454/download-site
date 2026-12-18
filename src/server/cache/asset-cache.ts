@@ -54,6 +54,9 @@ export interface AssetCacheStats {
     totalCount: number;
 }
 
+/** How many downloads may wait for a slot before the queue answers 429 instead. */
+const MAX_QUEUED_DOWNLOADS = 512;
+
 /**
  * True when `child` resolves to `parent` itself or something beneath it.
  *
@@ -106,9 +109,12 @@ export class DiskAssetCacheService implements AssetCacheService {
         if (this.limits.maxCacheableSize === undefined) {
             this.limits.maxCacheableSize = 10 * 1024 * 1024 * 1024;
         }
-        this.downloadSlots = new Semaphore(
-            this.limits.maxConcurrentDownloads === undefined ? 3 : this.limits.maxConcurrentDownloads
-        );
+        // The cap is far above any legitimate burst (rate limiting trips first) and exists so a
+        // flood of first-time downloads cannot park unbounded requests, each holding a socket,
+        // in the queue forever. Past it the caller gets a 429 instead.
+        const maxConcurrentDownloads =
+            this.limits.maxConcurrentDownloads === undefined ? 3 : this.limits.maxConcurrentDownloads;
+        this.downloadSlots = new Semaphore(maxConcurrentDownloads, MAX_QUEUED_DOWNLOADS);
         if (!fs.existsSync(this.cacheDir)) {
             fs.mkdirSync(this.cacheDir, { recursive: true });
         }
@@ -560,13 +566,20 @@ export class DiskAssetCacheService implements AssetCacheService {
      * two distinct raw names could collide onto a single path.
      */
     private sanitizeName(name: string): string {
-        const sanitized = name.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/_+/g, "_");
-        if (sanitized === "." || sanitized === "..") {
+        const filtered = name.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/_+/g, "_");
+        if (filtered === "." || filtered === "..") {
             throw new Error("Refusing to cache an asset with a reserved path name");
         }
-        if (sanitized !== name) {
+        // Windows ignores trailing dots and spaces, so "foo." and "foo" are the same file and
+        // two cache keys would overwrite each other. Device names are worse: opening "CON"
+        // talks to the console. Both are prefixed with a digest below, which makes them
+        // ordinary files again.
+        const sanitized = filtered.replace(/[. ]+$/, "");
+        const isDevice = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(sanitized);
+        if (sanitized !== name || isDevice) {
             const digest = crypto.createHash("sha256").update(name).digest("hex").substring(0, 8);
-            return sanitized + "~" + digest;
+            const base = sanitized.length > 0 ? sanitized : "asset";
+            return base + "~" + digest;
         }
         return sanitized;
     }
