@@ -9,14 +9,16 @@
  */
 export class Semaphore {
     private readonly limit: number;
+    private readonly maxQueue: number;
     private available: number;
     private readonly waiting: (() => void)[];
 
-    constructor(limit: number) {
+    constructor(limit: number, maxQueue?: number) {
         if (!Number.isInteger(limit) || limit < 1) {
             throw new Error("Semaphore limit must be a positive integer");
         }
         this.limit = limit;
+        this.maxQueue = maxQueue === undefined ? Number.POSITIVE_INFINITY : maxQueue;
         this.available = limit;
         this.waiting = [];
     }
@@ -26,11 +28,18 @@ export class Semaphore {
      *
      * Queues rather than rejecting: a download that arrived over the limit is not an error, it is
      * the normal case when several users request the same release moments after it is published.
+     * A bounded queue is the exception - past the cap the caller is told to come back later
+     * rather than being parked forever.
      */
     async acquire(): Promise<void> {
         if (this.available > 0) {
             this.available = this.available - 1;
             return;
+        }
+        if (this.waiting.length >= this.maxQueue) {
+            const err = new Error("Download queue is full") as Error & { code?: string };
+            err.code = "SEMAPHORE_QUEUE_FULL";
+            throw err;
         }
         const self = this;
         await new Promise<void>(function (resolve) {
