@@ -56,7 +56,12 @@ export function parseRepoLocator(repo: string): RepoLocator {
         }
         return { host: host, repoPath: segments.join("/") };
     }
-    if (parts.length !== 2 || parts[0].length === 0 || parts[1].length === 0) {
+    for (let i = 0; i < parts.length; i = i + 1) {
+        if (parts[i].length === 0) {
+            throw new Error('APPS repo has an empty path segment: "' + repo + '"');
+        }
+    }
+    if (parts.length !== 2) {
         throw new Error('APPS repo must be "owner/name" or "host/owner/name", got: "' + repo + '"');
     }
     return { host: "github.com", repoPath: trimmed };
