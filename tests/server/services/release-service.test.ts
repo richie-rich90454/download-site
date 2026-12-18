@@ -5,6 +5,8 @@ import * as path from "node:path";
 import * as types from "../../../src/shared/types.js";
 import * as config from "../../../src/server/config/config.js";
 import * as githubTypes from "../../../src/server/github/github-types.js";
+import * as upstreamProvider from "../../../src/server/upstream/upstream-provider.js";
+import * as githubUpstream from "../../../src/server/upstream/github-upstream.js";
 import * as metadataCache from "../../../src/server/cache/metadata-cache.js";
 import * as assetCache from "../../../src/server/cache/asset-cache.js";
 import * as platform from "../../../src/server/platform/platform-detector.js";
@@ -38,6 +40,9 @@ function createConfig(): config.ServerConfig {
         logLevel: "silent",
         corsOrigin: "*",
         github: { token: undefined, appId: undefined, privateKey: undefined },
+        gitlabToken: undefined,
+        giteeToken: undefined,
+        codebergToken: undefined,
         rateLimits: { max: 100, timeWindow: 60000 },
         adminApiKey: undefined,
         webhookSecret: undefined,
@@ -226,7 +231,7 @@ describe("ReleaseService", function () {
         healthService = new MockHealthService();
         service = new releaseService.ReleaseService(
             createConfig(),
-            provider,
+            new upstreamProvider.UpstreamRegistry([new githubUpstream.GitHubUpstream(provider)]),
             cache,
             assetCacheSvc,
             new platform.DefaultPlatformDetector(),
@@ -602,7 +607,7 @@ describe("ReleaseService", function () {
         provider.setThrowOnList(true);
         const customService = new releaseService.ReleaseService(
             cfg,
-            provider,
+            new upstreamProvider.UpstreamRegistry([new githubUpstream.GitHubUpstream(provider)]),
             cache,
             assetCacheSvc,
             new platform.DefaultPlatformDetector(),
