@@ -118,7 +118,22 @@ export function buildWebhookVerifier(options: WebhookVerifierOptions) {
         if (replayWindowMs > 0) {
             const deliveryHeader = request.headers["x-github-delivery"];
             const deliveryId = Array.isArray(deliveryHeader) ? deliveryHeader[0] : deliveryHeader;
-            if (deliveryId !== undefined && !replayGuard.accept(deliveryId, Date.now())) {
+            if (deliveryId === undefined) {
+                // Without an id there is nothing to remember, so a captured delivery could be
+                // replayed forever simply by dropping the header. GitHub always sends it, so a
+                // request without one is either broken or replaying.
+                options.logger.warn("Webhook request missing delivery id", {
+                    path: request.url
+                });
+                reply.status(401).send({
+                    error: {
+                        code: "UNAUTHORIZED",
+                        message: "Webhook delivery id missing"
+                    }
+                });
+                return;
+            }
+            if (!replayGuard.accept(deliveryId, Date.now())) {
                 options.logger.warn("Webhook request replayed", {
                     path: request.url,
                     delivery: deliveryId
