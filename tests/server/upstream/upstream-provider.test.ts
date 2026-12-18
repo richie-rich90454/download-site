@@ -52,6 +52,10 @@ describe("parseRepoLocator", function () {
             host: "gitlab.com",
             repoPath: "group/repo"
         });
+        expect(upstream.parseRepoLocator("http://codeberg.org/owner/repo")).toEqual({
+            host: "codeberg.org",
+            repoPath: "owner/repo"
+        });
         expect(upstream.parseRepoLocator("https://github.com/owner/repo.git")).toEqual({
             host: "github.com",
             repoPath: "owner/repo"
@@ -69,7 +73,13 @@ describe("parseRepoLocator", function () {
             return upstream.parseRepoLocator("gitlab.com//repo");
         }).toThrow("empty path segment");
         expect(function () {
-            return upstream.parseRepoLocator("owner//");
+            return upstream.parseRepoLocator("/repo");
+        }).toThrow("empty path segment");
+        expect(function () {
+            return upstream.parseRepoLocator("owner//repo");
+        }).toThrow("empty path segment");
+        expect(function () {
+            return upstream.parseRepoLocator("justoneword");
         }).toThrow("APPS repo must be");
     });
 });
