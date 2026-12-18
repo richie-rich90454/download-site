@@ -215,6 +215,15 @@ describe("DefaultPlatformDetector", function () {
         expect(target.arch).toBe("x64");
     });
 
+    it("keeps a parsed architecture when the OS is unrecognized", function () {
+        // No OS name, but the CPU string says arm64. Forcing x64 here sent an arm64
+        // browser to the wrong build.
+        const target = detector.detectTarget("Mozilla/5.0 (aarch64)");
+
+        expect(target.os).toBe("linux");
+        expect(target.arch).toBe("arm64");
+    });
+
     it("defaults to x64 when user agent architecture is unrecognized", function () {
         const target = detector.detectTarget("Mozilla/5.0 (X11; Linux x128)");
 
