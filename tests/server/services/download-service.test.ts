@@ -1450,6 +1450,78 @@ describe("DownloadService", function () {
         expect(thrown).toBe(diskError);
     });
 
+    function serviceWithRejectingCache(rejection: unknown): downloadService.DownloadService {
+        const failingCache = {
+            getAssetPath: function () {
+                return Promise.reject(rejection);
+            },
+            getChecksum: function () {
+                return undefined;
+            },
+            getStats: function () {
+                return { totalSize: 0, totalCount: 0 };
+            },
+            purge: function () {
+                // no-op
+            },
+            close: function () {
+                // no-op
+            }
+        };
+        return new downloadService.DownloadService(
+            releaseSvc as unknown as releaseService.ReleaseService,
+            failingCache as unknown as assetCache.AssetCacheService,
+            new platform.DefaultPlatformDetector(),
+            new metrics.MetricsService(),
+            new SilentLogger(),
+            "http://localhost:3000"
+        );
+    }
+
+    it("reports a timed-out fetch as unavailable", async function () {
+        releaseSvc.addRelease(createRelease("v1.0.0"));
+        const aborted = new Error("This operation was aborted");
+        aborted.name = "AbortError";
+
+        const thrown = await serviceWithRejectingCache(aborted)
+            .resolveAsset("app1", { platformHint: "windows" })
+            .catch(function (err) {
+                return err;
+            });
+
+        expect(thrown instanceof apiError.ApiError).toBe(true);
+        expect((thrown as apiError.ApiError).code).toBe("UPSTREAM_UNAVAILABLE");
+    });
+
+    it("answers rate-limited when the download queue is full", async function () {
+        releaseSvc.addRelease(createRelease("v1.0.0"));
+        const full = new Error("Download queue is full") as Error & { code?: string };
+        full.code = "SEMAPHORE_QUEUE_FULL";
+
+        const thrown = await serviceWithRejectingCache(full)
+            .resolveAsset("app1", { platformHint: "windows" })
+            .catch(function (err) {
+                return err;
+            });
+
+        expect((thrown as apiError.ApiError).code).toBe("RATE_LIMITED");
+        expect((thrown as apiError.ApiError).status).toBe(429);
+    });
+
+    it("rethrows a cache failure that is not an Error untouched", async function () {
+        releaseSvc.addRelease(createRelease("v1.0.0"));
+
+        const thrown = await serviceWithRejectingCache("disk exploded")
+            .resolveAsset("app1", { platformHint: "windows" })
+            .catch(function (err) {
+                return err;
+            });
+
+        // Only network failures are reclassified; anything else keeps its own identity so
+        // the real cause is not buried under a generic 502.
+        expect(thrown).toBe("disk exploded");
+    });
+
     it("destroys the file stream when the client disconnects mid-download", async function () {
         const filePath = path.join(tempDir, "big.exe");
         fs.writeFileSync(filePath, Buffer.alloc(4 * 1024 * 1024, 1));
@@ -1640,5 +1712,101 @@ describe("DownloadService", function () {
                 requestId: expect.any(String)
             }
         });
+    });
+
+    it("does not write a 502 body to an already-closed response", async function () {
+        const asset: types.Asset = {
+            name: "app.exe",
+            size: 100,
+            contentType: "application/octet-stream",
+            url: "https://github.com/app.exe",
+            browserDownloadUrl: "https://github.com/app.exe"
+        };
+        const release: types.Release = {
+            tag: "v1.0.0",
+            name: "Release v1.0.0",
+            notes: "Notes",
+            publishedAt: "2024-01-01T00:00:00Z",
+            prerelease: false,
+            assets: [asset]
+        };
+        vi.mocked(undici.request).mockResolvedValueOnce({
+            statusCode: 404,
+            headers: {},
+            body: null
+        } as unknown as Awaited<ReturnType<typeof undici.request>>);
+        const raw = new http.ServerResponse({ method: "GET", url: "/" } as http.IncomingMessage);
+        raw.destroy();
+
+        await service.proxyDownload("app1", asset, release, raw);
+
+        // The client is gone; writing a status to the dead socket would only throw.
+        expect(raw.statusCode).toBe(200);
+    });
+
+    it("does not answer a proxy failure on an already-closed raw response", async function () {
+        const asset: types.Asset = {
+            name: "app.exe",
+            size: 100,
+            contentType: "application/octet-stream",
+            url: "https://github.com/app.exe",
+            browserDownloadUrl: "https://github.com/app.exe"
+        };
+        const release: types.Release = {
+            tag: "v1.0.0",
+            name: "Release v1.0.0",
+            notes: "Notes",
+            publishedAt: "2024-01-01T00:00:00Z",
+            prerelease: false,
+            assets: [asset]
+        };
+        vi.mocked(undici.request).mockRejectedValueOnce(new Error("boom"));
+        const raw = new http.ServerResponse({ method: "GET", url: "/" } as http.IncomingMessage);
+        raw.destroy();
+
+        await service.proxyDownload("app1", asset, release, raw);
+
+        expect(raw.statusCode).toBe(200);
+    });
+
+    it("does not answer a proxy failure through a Fastify reply whose raw response is closed", async function () {
+        const asset: types.Asset = {
+            name: "app.exe",
+            size: 100,
+            contentType: "application/octet-stream",
+            url: "https://github.com/app.exe",
+            browserDownloadUrl: "https://github.com/app.exe"
+        };
+        const release: types.Release = {
+            tag: "v1.0.0",
+            name: "Release v1.0.0",
+            notes: "Notes",
+            publishedAt: "2024-01-01T00:00:00Z",
+            prerelease: false,
+            assets: [asset]
+        };
+        vi.mocked(undici.request).mockRejectedValueOnce(new Error("boom"));
+        const raw = new http.ServerResponse({ method: "GET", url: "/" } as http.IncomingMessage);
+        raw.destroy();
+        let sent = false;
+        const reply = {
+            hijack: function (): void {
+                // no-op
+            },
+            raw: raw,
+            status: function (code: number) {
+                raw.statusCode = code;
+                return {
+                    send: function (_data: unknown) {
+                        sent = true;
+                    }
+                };
+            }
+        };
+
+        await service.proxyDownload("app1", asset, release, reply as unknown as import("fastify").FastifyReply);
+
+        expect(sent).toBe(false);
+        expect(raw.statusCode).toBe(200);
     });
 });
