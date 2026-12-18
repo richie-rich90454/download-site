@@ -18,6 +18,25 @@ function isFastifyReply(reply: ReplyLike): reply is FastifyReply {
     return "hijack" in reply && typeof reply.hijack === "function";
 }
 
+/**
+ * Whether a failure came from reaching GitHub rather than from this server.
+ *
+ * Undici tags transport failures with a UND_ERR_* code, and the egress timeout surfaces as
+ * an AbortError. Matching only those keeps a disk or database failure reported as a real
+ * 500 while a GitHub outage reads as 502 - which is what it is, and what already happens
+ * on the proxy path.
+ */
+function isUpstreamFailure(err: unknown): boolean {
+    if (!(err instanceof Error)) {
+        return false;
+    }
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === "string" && code.indexOf("UND_ERR_") === 0) {
+        return true;
+    }
+    return err.name === "AbortError";
+}
+
 export interface DownloadResult {
     filePath?: string;
     asset: types.Asset;
@@ -103,7 +122,18 @@ export class DownloadService {
             });
             return { asset: asset, release: releaseObj, proxied: true };
         }
-        const cacheResult = await this.assetCache.getAssetPath(appId, releaseObj.tag, asset);
+        let cacheResult: assetCache.AssetCacheResult;
+        try {
+            cacheResult = await this.assetCache.getAssetPath(appId, releaseObj.tag, asset);
+        } catch (err) {
+            // A fetch that never reached GitHub is not a fault on this side, and reporting it
+            // as one hides the real cause from monitoring and from the person retrying. The
+            // proxy path already answers 502 for this; the cached path answered 500.
+            if (isUpstreamFailure(err)) {
+                throw apiError.Errors.upstreamUnavailable();
+            }
+            throw err;
+        }
         this.logger.info("Asset resolved", {
             app: appId,
             version: releaseObj.tag,
